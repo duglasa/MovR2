@@ -17,72 +17,45 @@ app.use(express.static("public"));
 io.on("connection", socket => {
   socket.on("join", datos => {
     socket.join(datos.sala);
-    console.log(!turnolibre[datos.sala])
+    
+    // Inicializar turnos disponibles si no existen
     if (!turnolibre[datos.sala]) {
-      turnolibre[datos.sala] = new Array();
-      turnolibre[datos.sala].push('apunta')
-      turnolibre[datos.sala].push('mide')
-      turnolibre[datos.sala].push('mueve')
+      turnolibre[datos.sala] = ['apunta', 'mide', 'mueve'];
     }
     
     if (salas[datos.sala] === 3) {
       io.to(socket.id).emit("sala_llena");
       return;
-    } else {
-      if (!salas[datos.sala]) {
-        salas[datos.sala] = 1;
-      } else {
-        salas[datos.sala] = salas[datos.sala] + 1;
-      }
-
-      if (turnolibre[datos.sala].length == 0) {
-        switch (salas[datos.sala]) {
-          case 1:
-            turnos[datos.nombre] = "mueve";
-            io.to(socket.id).emit("nuevo_usuario", { turno: "mueve" });
-            break;
-          case 2:
-            turnos[datos.nombre] = "mide";
-            io.to(socket.id).emit("nuevo_usuario", { turno: "mide" });
-            break;
-          case 3:
-            turnos[datos.nombre] = "apunta";
-            io.to(socket.id).emit("nuevo_usuario", { turno: "apunta" });
-            break;
-          default:
-            break;
-        }
-      } else {
-        console.log(turnolibre[datos.sala])
-        turnos[datos.nombre] = turnolibre[datos.sala].pop();
-        console.log('Nuevo turno: ' + turnos[datos.nombre])
-        io.to(socket.id).emit("nuevo_usuario", { turno: turnos[datos.nombre] });
-        io.to(socket.id).emit("posicion", {
-          alumno: alumnos[datos.sala]
-        });
-        io.to(datos.sala).emit("actualizar_pos", {
-          to: socket.id
-        });
-      }
     }
+
+    // Inicializar contador de sala
+    if (!salas[datos.sala]) {
+      salas[datos.sala] = 1;
+    } else {
+      salas[datos.sala] = salas[datos.sala] + 1;
+    }
+
+    // Asignar turno y notificar
+    let turnoAsignado = turnolibre[datos.sala].pop();
+    turnos[datos.nombre] = turnoAsignado;
+    io.to(socket.id).emit("nuevo_usuario", { turno: turnoAsignado });
+
+    // Si hay alumnos previos, sincronizar estado
+    if (alumnos[datos.sala]) {
+      io.to(socket.id).emit("posicion", {
+        alumno: alumnos[datos.sala]
+      });
+    }
+
+    // Manejar lista de usuarios
     if (!Sockets[datos.sala]) {
       Sockets[datos.sala] = [];
     }
 
-    const existingSocket = Sockets[datos.sala].find(
-      existingSocket => existingSocket === datos.nombre
-    );
-
-    if (!existingSocket) {
+    if (!Sockets[datos.sala].includes(datos.nombre)) {
       Sockets[datos.sala].push(datos.nombre);
       io.to(datos.sala).emit("update-user-list", {
-        users: Sockets[datos.sala].filter(
-          existingSocket => existingSocket !== datos.nombre
-        )
-      });
-
-      io.to(datos.sala).emit("update-user-list", {
-        users: [datos.nombre]
+        users: Sockets[datos.sala]
       });
     }
 
@@ -96,17 +69,38 @@ io.on("connection", socket => {
     });
 
     socket.on("disconnect", () => {
-      Sockets[datos.sala] = Sockets[datos.sala].filter(
-        existingSocket => existingSocket !== datos.nombre
-      );
-      turnolibre[datos.sala].push(turnos[datos.nombre]);
-      salas[datos.sala] = salas[datos.sala] - 1;
-      if(!salas[datos.sala]) {
-        turnolibre[datos.sala] = ['apunta', 'mide', 'mueve'];
+      if (datos && datos.sala) {
+        // Limpiar la lista de usuarios
+        Sockets[datos.sala] = Sockets[datos.sala].filter(
+          existingSocket => existingSocket !== datos.nombre
+        );
+        
+        // Restaurar el turno a la lista de turnos disponibles
+        if (turnos[datos.nombre]) {
+          if (!turnolibre[datos.sala]) {
+            turnolibre[datos.sala] = [];
+          }
+          turnolibre[datos.sala].push(turnos[datos.nombre]);
+          delete turnos[datos.nombre];
+        }
+
+        // Actualizar contador de la sala
+        if (salas[datos.sala] > 0) {
+          salas[datos.sala]--;
+        }
+
+        // Si la sala queda vacía, limpiar su estado
+        if (salas[datos.sala] === 0) {
+          delete salas[datos.sala];
+          delete turnolibre[datos.sala];
+          delete alumnos[datos.sala];
+        }
+
+        // Notificar a los demás usuarios
+        io.to(datos.sala).emit("remove-user", {
+          nombre: datos.nombre
+        });
       }
-      io.to(datos.sala).emit("remove-user", {
-        nombre: datos.nombre
-      });
     });
 
     socket.on("movimiento", data => {
